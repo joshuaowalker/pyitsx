@@ -71,7 +71,7 @@ class TestExtractRegionsFull:
 
 class TestExtractRegionsPartial:
 
-    def test_its1_only(self):
+    def test_s58_start_only_infers_its2(self):
         chain = _chain(
             _hit(AnchorType.SSU_END, 10, 54),
             _hit(AnchorType.S58_START, 317, 361),
@@ -83,10 +83,14 @@ class TestExtractRegionsPartial:
         regions = {b.region: b for b in bounds}
         assert Region.SSU in regions
         assert Region.ITS1 in regions
-        assert Region.ITS2 not in regions
+        assert Region.S58 in regions
+        assert regions[Region.S58].start == 317
+        assert regions[Region.S58].end == 361
+        assert Region.ITS2 in regions
+        assert regions[Region.ITS2].start == 362
         assert Region.LSU not in regions
 
-    def test_its2_only(self):
+    def test_s58_end_only_infers_its1(self):
         chain = _chain(
             None,
             None,
@@ -97,11 +101,16 @@ class TestExtractRegionsPartial:
 
         regions = {b.region: b for b in bounds}
         assert Region.SSU not in regions
-        assert Region.ITS1 not in regions
+        assert Region.ITS1 in regions
+        assert regions[Region.ITS1].start == 1
+        assert regions[Region.ITS1].end == 99
+        assert Region.S58 in regions
+        assert regions[Region.S58].start == 100
+        assert regions[Region.S58].end == 140
         assert Region.ITS2 in regions
         assert Region.LSU in regions
 
-    def test_no_58s_without_both_anchors(self):
+    def test_no_58s_without_either_anchor(self):
         chain = _chain(
             _hit(AnchorType.SSU_END, 10, 54),
             None,

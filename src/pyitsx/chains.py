@@ -60,7 +60,7 @@ def build_chain(
             best_partial = chain
 
     if best_partial is not None:
-        return best_partial
+        return _extend_chain(best_partial, grouped)
 
     best_single: Optional[AnchorChain] = None
     for strand in (Strand.PLUS, Strand.MINUS):
@@ -68,7 +68,10 @@ def build_chain(
         if chain and (best_single is None or chain.total_score > best_single.total_score):
             best_single = chain
 
-    return best_single
+    if best_single is not None:
+        return _extend_chain(best_single, grouped)
+
+    return None
 
 
 def _group_hits(
@@ -198,6 +201,53 @@ def _best_single_anchor_chain(
             confidence=Confidence.PARTIAL,
         )
     return best
+
+
+def _extend_chain(
+    chain: AnchorChain,
+    grouped: dict[tuple[Strand, AnchorType], list[AnchorHit]],
+) -> AnchorChain:
+    """Try to fill empty anchor slots adjacent to existing anchors."""
+    anchors = list(chain.anchors)
+    total = chain.total_score
+
+    occupied = {i for i, a in enumerate(anchors) if a is not None}
+    extendable = set()
+    for i in occupied:
+        if i > 0:
+            extendable.add(i - 1)
+        if i < 3:
+            extendable.add(i + 1)
+    extendable -= occupied
+
+    for idx in sorted(extendable):
+        anchor_type = AnchorType(idx + 1)
+        candidates = grouped.get((chain.strand, anchor_type), [])
+        if not candidates:
+            continue
+        best_fit = None
+        for c in candidates:
+            if idx > 0 and anchors[idx - 1] is not None:
+                if c.env_from <= anchors[idx - 1].env_to:
+                    continue
+            if idx < 3 and anchors[idx + 1] is not None:
+                if c.env_to >= anchors[idx + 1].env_from:
+                    continue
+            if best_fit is None or c.score > best_fit.score:
+                best_fit = c
+        if best_fit is not None:
+            anchors[idx] = best_fit
+            total += best_fit.score
+
+    if sum(1 for a in anchors if a is not None) == chain.n_anchors:
+        return chain
+
+    return AnchorChain(
+        anchors=tuple(anchors),
+        strand=chain.strand,
+        total_score=total,
+        confidence=chain.confidence,
+    )
 
 
 def _hit_left(h: AnchorHit) -> int:

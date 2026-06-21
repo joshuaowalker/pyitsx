@@ -17,29 +17,37 @@ def extract_regions(
     if a1 is not None:
         bounds.append(RegionBounds(Region.SSU, 1, a1.env_to))
 
-    # ITS1: prefer anchor1..anchor2 boundary; infer boundaries from seq edges
-    if a1 is not None and a2 is not None:
+    # ITS1: the right boundary uses whichever 5.8S anchor is present (a2
+    # preferred, then a3), so a single 5.8S anchor is enough to delimit ITS1.
+    its1_left_anchor = a2 or a3
+    if a1 is not None and its1_left_anchor is not None:
         start = a1.env_to + 1
-        end = a2.env_from - 1
+        end = its1_left_anchor.env_from - 1
         if start <= end:
             bounds.append(RegionBounds(Region.ITS1, start, end))
-    elif a1 is None and a2 is not None and a2.env_from > 1:
-        bounds.append(RegionBounds(Region.ITS1, 1, a2.env_from - 1))
-    elif a1 is not None and a2 is None and a3 is None and a4 is None and a1.env_to < seq_length:
+    elif a1 is None and its1_left_anchor is not None and its1_left_anchor.env_from > 1:
+        bounds.append(RegionBounds(Region.ITS1, 1, its1_left_anchor.env_from - 1))
+    elif a1 is not None and its1_left_anchor is None and a4 is None and a1.env_to < seq_length:
         bounds.append(RegionBounds(Region.ITS1, a1.env_to + 1, seq_length))
 
     if a2 is not None and a3 is not None:
         bounds.append(RegionBounds(Region.S58, a2.env_from, a3.env_to))
+    elif a2 is not None and a3 is None:
+        bounds.append(RegionBounds(Region.S58, a2.env_from, a2.env_to))
+    elif a3 is not None and a2 is None:
+        bounds.append(RegionBounds(Region.S58, a3.env_from, a3.env_to))
 
-    # ITS2: prefer anchor3..anchor4 boundary; infer boundaries from seq edges
-    if a3 is not None and a4 is not None:
-        start = a3.env_to + 1
+    # ITS2: the left boundary uses whichever 5.8S anchor is present (a3
+    # preferred, then a2), so a single 5.8S anchor is enough to delimit ITS2.
+    its2_right_anchor = a3 or a2
+    if its2_right_anchor is not None and a4 is not None:
+        start = its2_right_anchor.env_to + 1
         end = a4.env_from - 1
         if start <= end:
             bounds.append(RegionBounds(Region.ITS2, start, end))
-    elif a3 is not None and a4 is None and a3.env_to < seq_length:
-        bounds.append(RegionBounds(Region.ITS2, a3.env_to + 1, seq_length))
-    elif a4 is not None and a3 is None and a2 is None and a1 is None and a4.env_from > 1:
+    elif its2_right_anchor is not None and a4 is None and its2_right_anchor.env_to < seq_length:
+        bounds.append(RegionBounds(Region.ITS2, its2_right_anchor.env_to + 1, seq_length))
+    elif a4 is not None and its2_right_anchor is None and a1 is None and a4.env_from > 1:
         bounds.append(RegionBounds(Region.ITS2, 1, a4.env_from - 1))
 
     if a4 is not None and a4.env_from <= seq_length:
