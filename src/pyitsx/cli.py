@@ -181,6 +181,9 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 _write_extract(results, out, args.format)
             n_results = len(results)
+    except FileNotFoundError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
     finally:
         if args.output:
             out.close()

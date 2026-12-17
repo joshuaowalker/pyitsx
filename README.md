@@ -116,6 +116,7 @@ pyitsx uses the same biological model as ITSx — profile-HMM search against con
 ## Caveats
 
 - **Tested on fungi only.** pyitsx supports all ITSx organism groups via `--organism`, but development and testing have focused exclusively on fungal ITS (organism group `F`). Other groups should work — the underlying search and chain logic is organism-agnostic — but have not been validated.
+- **No Microsporidia profiles.** The profile file for group `N` in ITSx 1.1.3 is empty, so `--organism N` stops with an error and `is_available("N")` returns False.
 - **FAST mode profile ordering is tuned for fungi.** The short-circuit optimization in FAST mode searches the most frequently matched profiles first. The built-in profile ordering is derived from empirical fungal datasets. For other organism groups, the first search run will be slower as profiles are tried in an unoptimized order; subsequent searches within the same process benefit from learned ordering.
 - **HMM profiles are not bundled.** An ITSx installation (or a copy of its `HMMs/` directory) is required. Set `--hmm-dir` or `PYITSX_HMM_DIR` to the profile directory if ITSx is not on PATH.
 

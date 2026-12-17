@@ -373,7 +373,8 @@ def is_available(
     """Check whether pyitsx can run for the given organism group.
 
     Returns True if the HMM directory is locatable and contains profiles
-    for the requested organism. Returns False on any failure.
+    for the requested organism. Returns False on any failure, including an
+    empty profile file.
     """
     try:
         if isinstance(organism, str):
@@ -381,7 +382,7 @@ def is_available(
         if hmm_dir is None:
             hmm_dir = find_hmm_dir()
         hmm_path = Path(hmm_dir) / f"{organism.name}.hmm"
-        return hmm_path.exists()
+        return hmm_path.exists() and not _is_empty(hmm_path)
     except (FileNotFoundError, ValueError):
         return False
 
@@ -414,6 +415,17 @@ def find_hmm_dir() -> Path:
     )
 
 
+def _is_empty(hmm_path: Path) -> bool:
+    return hmm_path.stat().st_size == 0
+
+
 def _load_hmms(hmm_path: Path) -> list[pyhmmer.plan7.HMM]:
+    # ITSx 1.1.3 ships a zero-byte N.hmm (Microsporidia). Raise rather than
+    # load no profiles: every sequence would come back undetected, and callers
+    # that discard undetected reads would silently lose all of them.
+    if _is_empty(hmm_path):
+        raise FileNotFoundError(
+            f"No HMM profiles for this organism group: {hmm_path} is empty"
+        )
     with pyhmmer.plan7.HMMFile(str(hmm_path)) as f:
         return list(f)

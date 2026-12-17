@@ -1,9 +1,18 @@
 import pytest
 from collections import Counter
 
+from pyitsx.cli import main
 from pyitsx.constants import AnchorType, Organism, Strand
 from pyitsx.profiles import ProfileDB, find_hmm_dir, is_available
 from tests.conftest import requires_hmm_db, ITSX_DB
+
+
+@pytest.fixture
+def empty_n_hmm_dir(tmp_path):
+    hmm_dir = tmp_path / "HMMs"
+    hmm_dir.mkdir()
+    (hmm_dir / "N.hmm").touch()
+    return hmm_dir
 
 
 @requires_hmm_db
@@ -136,3 +145,30 @@ class TestIsAvailable:
 
     def test_unavailable_invalid_organism_code(self):
         assert is_available("Z") is False
+
+    def test_unavailable_empty_profile_file(self, empty_n_hmm_dir):
+        assert is_available("N", hmm_dir=empty_n_hmm_dir) is False
+
+
+class TestEmptyProfileFile:
+    """ITSx ships a zero-byte N.hmm (Microsporidia)."""
+
+    def test_profiledb_raises_clear_error(self, empty_n_hmm_dir):
+        with pytest.raises(FileNotFoundError, match=r"No HMM profiles.*N\.hmm is empty"):
+            ProfileDB(empty_n_hmm_dir, organism="N")
+
+    def test_from_hmm_file_raises_clear_error(self, empty_n_hmm_dir):
+        with pytest.raises(FileNotFoundError, match=r"N\.hmm is empty"):
+            ProfileDB.from_hmm_file(empty_n_hmm_dir / "N.hmm")
+
+    @pytest.mark.parametrize("cpus", ["1", "2"])
+    def test_cli_reports_error_without_traceback(self, empty_n_hmm_dir, tmp_path, capsys, cpus):
+        fasta = tmp_path / "in.fasta"
+        fasta.write_text(">a\nACGT\n")
+        with pytest.raises(SystemExit) as exc:
+            main(["delimit", "-i", str(fasta), "--organism", "N",
+                  "--hmm-dir", str(empty_n_hmm_dir), "--cpus", cpus])
+        assert exc.value.code == 1
+        captured = capsys.readouterr()
+        assert "Error: No HMM profiles" in captured.err
+        assert captured.out == ""
