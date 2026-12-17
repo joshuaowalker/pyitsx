@@ -5,6 +5,10 @@ from typing import Optional
 from pyitsx.constants import AnchorType, Confidence, Strand
 from pyitsx.models import AnchorChain, AnchorHit, ChainConstraints, DEFAULT_CONSTRAINTS
 
+# Approximate length of 5.8S. Two complete copies cannot start closer together
+# than this; closer S58_START hits are often one noisy copy split in two.
+MIN_REPEAT_SPACING = 155
+
 
 def _normalize_minus_hits(
     hits: list[AnchorHit], seq_length: int
@@ -262,7 +266,16 @@ def detect_chimera(
     hits: list[AnchorHit],
     score_threshold: float = 20.0,
     min_cross_strand_hits: int = 1,
+    min_repeat_spacing: int = MIN_REPEAT_SPACING,
 ) -> bool:
+    """Flag sequences whose anchors cannot come from a single ITS amplicon.
+
+    Three patterns count, using hits with score >= score_threshold:
+    - cross-strand: minor-strand hits outside the dominant strand's span
+    - repeated 5.8S: two S58_START hits on the dominant strand starting at
+      least min_repeat_spacing apart (amplicons joined end to end)
+    - out of order: the best hits per anchor are not in SSU-to-LSU order
+    """
     if not hits:
         return False
 
@@ -292,6 +305,16 @@ def detect_chimera(
             return True
 
     dominant = Strand.PLUS if plus_score >= minus_score else Strand.MINUS
+
+    # Only S58_START is used: repeated S58_END hits also occur in
+    # normal-length sequences.
+    s58_starts = [
+        _hit_left(h) for h in significant
+        if h.strand == dominant and h.anchor_type == AnchorType.S58_START
+    ]
+    if s58_starts and max(s58_starts) - min(s58_starts) >= min_repeat_spacing:
+        return True
+
     best_by_anchor: dict[AnchorType, AnchorHit] = {}
     for h in significant:
         if h.strand != dominant:

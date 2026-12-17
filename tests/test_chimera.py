@@ -1,6 +1,6 @@
 """Unit tests for chimera detection — synthetic AnchorHit objects, no HMMs."""
 
-from pyitsx.chains import detect_chimera
+from pyitsx.chains import MIN_REPEAT_SPACING, detect_chimera
 from pyitsx.constants import AnchorType, Strand
 from pyitsx.models import AnchorHit
 
@@ -135,5 +135,74 @@ class TestDetectChimera:
         hits = [
             _hit(AnchorType.SSU_END, 10, 50, score=5.0),
             _hit(AnchorType.S58_START, 200, 240, score=5.0),
+        ]
+        assert detect_chimera(hits) is False
+
+
+def _amplicon(offset: int = 0, score: float = 50.0) -> list[AnchorHit]:
+    return [
+        _hit(AnchorType.SSU_END, offset + 10, offset + 50, score),
+        _hit(AnchorType.S58_START, offset + 200, offset + 240, score),
+        _hit(AnchorType.S58_END, offset + 300, offset + 340, score),
+        _hit(AnchorType.LSU_START, offset + 500, offset + 550, score),
+    ]
+
+
+def _flip(hits: list[AnchorHit], length: int) -> list[AnchorHit]:
+    return [
+        _hit(h.anchor_type, length - h.env_from + 1, length - h.env_to + 1,
+             h.score, Strand.MINUS)
+        for h in hits
+    ]
+
+
+class TestRepeatedS58:
+    """Same-strand concatenation: best hits are in order, 5.8S is repeated."""
+
+    def test_concatenated_amplicons(self):
+        # Best hits all fall in the first copy, so they are in order.
+        hits = _amplicon() + _amplicon(600, score=45.0)
+        assert detect_chimera(hits) is True
+
+    def test_concatenated_amplicons_minus_strand(self):
+        hits = _flip(_amplicon() + _amplicon(600, score=45.0), 1200)
+        assert detect_chimera(hits) is True
+
+    def test_spacing_boundary(self):
+        def with_second_start(spacing):
+            return [
+                _hit(AnchorType.S58_START, 200, 240),
+                _hit(AnchorType.S58_START, 200 + spacing, 240 + spacing, 45.0),
+            ]
+        assert detect_chimera(with_second_start(MIN_REPEAT_SPACING)) is True
+        assert detect_chimera(with_second_start(MIN_REPEAT_SPACING - 1)) is False
+
+    def test_custom_spacing(self):
+        hits = [
+            _hit(AnchorType.S58_START, 200, 240),
+            _hit(AnchorType.S58_START, 290, 330, 45.0),
+        ]
+        assert detect_chimera(hits) is False
+        assert detect_chimera(hits, min_repeat_spacing=80) is True
+
+    def test_overlapping_profile_hits_not_chimeric(self):
+        """Several profiles hitting the same 5.8S copy are one copy."""
+        hits = _amplicon() + [
+            _hit(AnchorType.S58_START, 198, 241, 48.0),
+            _hit(AnchorType.S58_START, 204, 239, 40.0),
+        ]
+        assert detect_chimera(hits) is False
+
+    def test_weak_second_copy_not_chimeric(self):
+        hits = _amplicon() + [_hit(AnchorType.S58_START, 800, 840, 15.0)]
+        assert detect_chimera(hits) is False
+
+    def test_repeated_s58_end_alone_not_chimeric(self):
+        hits = _amplicon() + [_hit(AnchorType.S58_END, 900, 940, 45.0)]
+        assert detect_chimera(hits) is False
+
+    def test_second_copy_inside_on_minor_strand_not_chimeric(self):
+        hits = _amplicon() + [
+            _hit(AnchorType.S58_START, 440, 400, 45.0, Strand.MINUS),
         ]
         assert detect_chimera(hits) is False
