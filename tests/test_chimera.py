@@ -1,5 +1,7 @@
 """Unit tests for chimera detection — synthetic AnchorHit objects, no HMMs."""
 
+import pytest
+
 from pyitsx.chains import MIN_REPEAT_SPACING, detect_chimera
 from pyitsx.constants import AnchorType, Strand
 from pyitsx.models import AnchorHit
@@ -168,14 +170,15 @@ class TestRepeatedS58:
         hits = _flip(_amplicon() + _amplicon(600, score=45.0), 1200)
         assert detect_chimera(hits) is True
 
-    def test_spacing_boundary(self):
-        def with_second_start(spacing):
+    @pytest.mark.parametrize("anchor", [AnchorType.S58_START, AnchorType.S58_END])
+    def test_spacing_boundary(self, anchor):
+        def with_second_copy(spacing):
             return [
-                _hit(AnchorType.S58_START, 200, 240),
-                _hit(AnchorType.S58_START, 200 + spacing, 240 + spacing, 45.0),
+                _hit(anchor, 200, 240),
+                _hit(anchor, 200 + spacing, 240 + spacing, 45.0),
             ]
-        assert detect_chimera(with_second_start(MIN_REPEAT_SPACING)) is True
-        assert detect_chimera(with_second_start(MIN_REPEAT_SPACING - 1)) is False
+        assert detect_chimera(with_second_copy(MIN_REPEAT_SPACING)) is True
+        assert detect_chimera(with_second_copy(MIN_REPEAT_SPACING - 1)) is False
 
     def test_custom_spacing(self):
         hits = [
@@ -197,8 +200,38 @@ class TestRepeatedS58:
         hits = _amplicon() + [_hit(AnchorType.S58_START, 800, 840, 15.0)]
         assert detect_chimera(hits) is False
 
-    def test_repeated_s58_end_alone_not_chimeric(self):
-        hits = _amplicon() + [_hit(AnchorType.S58_END, 900, 940, 45.0)]
+    def test_join_inside_s58_start(self):
+        """The second copy is cut inside S58_START, so only S58_END repeats."""
+        hits = _amplicon() + [
+            _hit(AnchorType.S58_START, 620, 640, 11.0),
+            _hit(AnchorType.S58_END, 700, 740, 45.0),
+            _hit(AnchorType.LSU_START, 900, 950, 45.0),
+        ]
+        assert detect_chimera(hits) is True
+
+    def test_concatenated_its2_amplicons(self):
+        """Two ITS2-only amplicons, together about as long as one full ITS."""
+        hits = [
+            _hit(AnchorType.S58_END, 11, 55, 50.0),
+            _hit(AnchorType.LSU_START, 270, 314, 50.0),
+            _hit(AnchorType.S58_END, 385, 429, 42.0),
+            _hit(AnchorType.LSU_START, 642, 681, 42.0),
+        ]
+        assert detect_chimera(hits) is True
+
+    def test_overlapping_s58_end_profile_hits_not_chimeric(self):
+        hits = _amplicon() + [
+            _hit(AnchorType.S58_END, 270, 345, 45.0),
+            _hit(AnchorType.S58_END, 303, 338, 40.0),
+        ]
+        assert detect_chimera(hits) is False
+
+    def test_two_anchor_types_once_each_not_a_repeat(self):
+        """Spacing is measured within one anchor type, not across the two."""
+        hits = [
+            _hit(AnchorType.S58_START, 200, 240),
+            _hit(AnchorType.S58_END, 400, 440),
+        ]
         assert detect_chimera(hits) is False
 
     def test_second_copy_inside_on_minor_strand_not_chimeric(self):

@@ -6,7 +6,7 @@ from pyitsx.constants import AnchorType, Confidence, Strand
 from pyitsx.models import AnchorChain, AnchorHit, ChainConstraints, DEFAULT_CONSTRAINTS
 
 # Approximate length of 5.8S. Two complete copies cannot start closer together
-# than this; closer S58_START hits are often one noisy copy split in two.
+# than this; closer hits to one anchor are often a noisy copy split in two.
 MIN_REPEAT_SPACING = 155
 
 
@@ -272,8 +272,9 @@ def detect_chimera(
 
     Three patterns count, using hits with score >= score_threshold:
     - cross-strand: minor-strand hits outside the dominant strand's span
-    - repeated 5.8S: two S58_START hits on the dominant strand starting at
-      least min_repeat_spacing apart (amplicons joined end to end)
+    - repeated 5.8S: two hits to the same 5.8S anchor (S58_START or S58_END)
+      on the dominant strand, starting at least min_repeat_spacing apart
+      (amplicons joined end to end)
     - out of order: the best hits per anchor are not in SSU-to-LSU order
     """
     if not hits:
@@ -306,14 +307,16 @@ def detect_chimera(
 
     dominant = Strand.PLUS if plus_score >= minus_score else Strand.MINUS
 
-    # Only S58_START is used: repeated S58_END hits also occur in
-    # normal-length sequences.
-    s58_starts = [
-        _hit_left(h) for h in significant
-        if h.strand == dominant and h.anchor_type == AnchorType.S58_START
-    ]
-    if s58_starts and max(s58_starts) - min(s58_starts) >= min_repeat_spacing:
-        return True
+    # Either 5.8S anchor can be the one that repeats. S58_END alone repeats when
+    # the join falls inside S58_START, or when ITS2-only amplicons are joined;
+    # two of those are about as long as one full ITS, so length is no guide.
+    for anchor_type in (AnchorType.S58_START, AnchorType.S58_END):
+        lefts = [
+            _hit_left(h) for h in significant
+            if h.strand == dominant and h.anchor_type == anchor_type
+        ]
+        if lefts and max(lefts) - min(lefts) >= min_repeat_spacing:
+            return True
 
     best_by_anchor: dict[AnchorType, AnchorHit] = {}
     for h in significant:
