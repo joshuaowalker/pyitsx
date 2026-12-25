@@ -26,6 +26,10 @@ ANCHOR_SPAN = 45
 MIN_TRIMMED_SPAN = 15
 # FAST mode with bundled profiles: columns the alignment may stop short of the junction.
 MAX_MISSING_EDGE = 5
+# Longest insertion that may separate two pieces of one gene end, and the least score of the
+# piece at the junction. Both apply to bundled profiles only.
+MAX_INSERTION = 60
+MIN_EDGE_SCORE = 10.0
 # Fixed database size (Mb) for nhmmer E-value calculation.
 # Normalizes E-values to per-sequence scale (~1 Kb) so detection
 # sensitivity is independent of how many sequences are in the input.
@@ -257,6 +261,7 @@ class ProfileDB:
         # best-matching profile.  Callers with non-unique IDs should use
         # SearchMode.BEST or deduplicate before searching.
         hits_by_seq: dict[str, list[AnchorHit]] = defaultdict(list)
+        pieces: dict[str, list[tuple[int, int, int]]] = defaultdict(list)
         if self._bundled:
             # Results do not depend on the batch size here, so use an efficient one.
             batch_size = max(batch_size, BUNDLED_BATCH_SIZE)
@@ -306,12 +311,17 @@ class ProfileDB:
                                     profile_name=profile_name,
                                 )
                                 hits_by_seq[hit.name].append(ah)
+                                if self._bundled:
+                                    ali = domain.alignment
+                                    pieces[hit.name].append((missing, ali.target_from, ali.target_to))
                                 if (ah.score >= SHORTCIRCUIT_SCORE
                                         and ah.evalue <= SHORTCIRCUIT_EVALUE
                                         and (not self._bundled or missing <= MAX_MISSING_EDGE)):
                                     satisfied.add(hit.name)
                                     self._profile_freq[profile_name] += 1
 
+        for name, extents in pieces.items():
+            hits_by_seq[name] = _join_split_hits(hits_by_seq[name], extents)
         return {name: _trim_overlaps(hits) for name, hits in hits_by_seq.items()}
 
     def load_sequences(
@@ -392,6 +402,37 @@ def _extend_to_junction(
             limit = env_from + step * (ANCHOR_SPAN - 1)
             env_to = min(env_to, limit) if step == 1 else max(env_to, limit)
     return env_from, env_to, missing
+
+
+def _join_split_hits(
+    hits: list[AnchorHit], extents: list[tuple[int, int, int]]
+) -> list[AnchorHit]:
+    """Correct the junction of hits that an insertion cut short.
+
+    An insertion in the rRNA can split a match in two. The piece far from the junction often
+    scores best, but extending it to the profile's edge ignores the insertion. If another
+    piece follows it and does reach the junction, take the junction from that piece.
+
+    extents holds, for each hit, the profile columns missing at the junction and the
+    alignment's start and end in the sequence.
+    """
+    out = []
+    for h, (missing, a_from, a_to) in zip(hits, extents):
+        if missing > MAX_MISSING_EDGE:
+            step = 1 if h.strand == Strand.PLUS else -1
+            gene_on_left = h.anchor_type in (AnchorType.SSU_END, AnchorType.S58_END)
+            best = None
+            for o, (o_missing, o_from, o_to) in zip(hits, extents):
+                if (o.anchor_type != h.anchor_type or o.strand != h.strand
+                        or o_missing > MAX_MISSING_EDGE or o.score < MIN_EDGE_SCORE):
+                    continue
+                gap = step * (o_from - a_to if gene_on_left else a_from - o_to) - 1
+                if 0 <= gap <= missing + MAX_INSERTION and (best is None or o.score > best.score):
+                    best = o
+            if best is not None:
+                h = replace(h, env_to=best.env_to) if gene_on_left else replace(h, env_from=best.env_from)
+        out.append(h)
+    return out
 
 
 def _trim_overlaps(hits: list[AnchorHit]) -> list[AnchorHit]:

@@ -6,7 +6,8 @@ import pyitsx
 from pyitsx import ProfileDB, SearchMode, Strand
 from pyitsx.cli import main, parse_args
 from pyitsx.constants import AnchorType
-from pyitsx.profiles import bundled_hmm_path
+from pyitsx.models import AnchorHit
+from pyitsx.profiles import _join_split_hits, bundled_hmm_path
 
 from .test_boundaries import EDGE_READS, TRUTH, YEAST, bounds, revcomp
 
@@ -110,6 +111,44 @@ class TestInsertionLineage:
         read = YEAST[:421] + S58[:83] + tail + YEAST[579:]
         (r,) = pyitsx.delimit([("r", read)], db, mode=mode)
         assert bounds(r)["5.8S"] == (422, 421 + 83 + len(tail))
+
+
+class TestInsertionInsideAnchor:
+    """An insertion splits one gene end into two hits; the junction is in the outer piece."""
+    INSERT = "GTAAGTTAAATAAATTATAATTTTTTATAAATTAG"
+
+    @pytest.mark.parametrize("flip", [False, True])
+    @pytest.mark.parametrize("mode", list(SearchMode))
+    def test_ssu_end(self, db, mode, flip):
+        read = YEAST[:60 - 19] + self.INSERT + YEAST[60 - 19:]
+        (r,) = pyitsx.delimit([("r", revcomp(read) if flip else read)], db, mode=mode)
+        n = len(self.INSERT)
+        assert bounds(r) == {k: (a + n if a > 1 else 1, b + n) for k, (a, b) in TRUTH.items()}
+        assert not r.chimeric
+
+    def hit(self, env_from, env_to, score, strand=Strand.PLUS, anchor=AnchorType.SSU_END):
+        return AnchorHit(anchor_type=anchor, profile_name="p", strand=strand, env_from=env_from,
+                         env_to=env_to, score=score, evalue=1e-9)
+
+    def test_a_distant_piece_is_not_joined(self):
+        hits = [self.hit(1, 45, 30.0), self.hit(180, 200, 15.0)]
+        assert _join_split_hits(hits, [(20, 1, 25), (0, 180, 200)]) == hits
+
+    def test_a_weak_piece_is_not_joined(self):
+        hits = [self.hit(1, 45, 30.0), self.hit(40, 60, 5.0)]
+        assert _join_split_hits(hits, [(20, 1, 25), (0, 40, 60)]) == hits
+
+    @pytest.mark.parametrize("strand, anchor, far, near, extents, joined", [
+        (Strand.PLUS, AnchorType.SSU_END, (1, 45), (50, 70), [(20, 1, 25), (0, 50, 70)], (1, 70)),
+        (Strand.MINUS, AnchorType.SSU_END, (100, 56), (50, 30), [(20, 100, 76), (0, 50, 30)], (100, 30)),
+        (Strand.PLUS, AnchorType.LSU_START, (56, 100), (30, 50), [(20, 76, 100), (0, 30, 50)], (30, 100)),
+        (Strand.MINUS, AnchorType.LSU_START, (45, 1), (70, 50), [(20, 25, 1), (0, 70, 50)], (70, 1)),
+    ])
+    def test_joined_on_both_strands_and_sides(self, strand, anchor, far, near, extents, joined):
+        hits = [self.hit(*far, 30.0, strand, anchor), self.hit(*near, 15.0, strand, anchor)]
+        out = _join_split_hits(hits, extents)
+        assert (out[0].env_from, out[0].env_to) == joined
+        assert out[1] == hits[1]
 
 
 class TestChimeraGeometry:
