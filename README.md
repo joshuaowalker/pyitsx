@@ -89,7 +89,9 @@ Benchmarked on 803 fungal ITS sequences (Oxford Nanopore, organism group F) on a
 | ITSxRust v0.2.2 | 1 | — | 27.1 seq/s | 801/803 | 5x |
 | ITSx v1.1.3 | 1 | — | 5.1 seq/s | 803/803 | 1x |
 
-FAST mode achieves its speedup by short-circuiting the profile search — once a confident anchor hit is found, remaining profiles are skipped. BEST mode searches all profiles exhaustively and produces identical boundaries to FAST on all tested datasets.
+FAST mode achieves its speedup by short-circuiting the profile search — once a confident anchor hit is found, remaining profiles are skipped. BEST mode searches all profiles exhaustively. Both modes detect the same sequences, and on this dataset they agree on at least 99.5% of each boundary.
+
+In both modes a junction is read from the edge of the profile, even when the bases next to it do not match. ITSx does the same where 5.8S and LSU start, but uses HMMER's envelope where SSU and 5.8S end. On this dataset the LSU starts match ITSx 1.1.3 in at least 99.9% of sequences and the 5.8S ends in 98.4%; in fungi far from ITSx's profiles more 5.8S ends differ.
 
 ### Batch size
 

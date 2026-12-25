@@ -1,7 +1,9 @@
 import logging
 import os
 import shutil
+from bisect import bisect_left
 from collections import Counter, defaultdict
+from dataclasses import replace
 from pathlib import Path
 from typing import Iterable, Optional, Sequence, Union
 
@@ -19,6 +21,7 @@ WINDOW_LENGTH = 200
 DEFAULT_BATCH_SIZE = 1
 SHORTCIRCUIT_SCORE = 20.0
 SHORTCIRCUIT_EVALUE = 1e-4
+MIN_TRIMMED_SPAN = 15
 # Fixed database size (Mb) for nhmmer E-value calculation.
 # Normalizes E-values to per-sequence scale (~1 Kb) so detection
 # sensitivity is independent of how many sequences are in the input.
@@ -248,11 +251,14 @@ class ProfileDB:
                             if not hit.included:
                                 continue
                             for domain in hit.domains:
+                                env_from, env_to = _extend_to_junction(
+                                    domain, anchor_type, profile.M, hit.length
+                                )
                                 ah = AnchorHit(
                                     anchor_type=anchor_type,
                                     strand=Strand(domain.strand),
-                                    env_from=domain.env_from,
-                                    env_to=domain.env_to,
+                                    env_from=env_from,
+                                    env_to=env_to,
                                     score=domain.score,
                                     evalue=domain.i_evalue,
                                     profile_name=profile_name,
@@ -263,7 +269,7 @@ class ProfileDB:
                                     satisfied.add(hit.name)
                                     self._profile_freq[profile_name] += 1
 
-        return dict(hits_by_seq)
+        return {name: _trim_overlaps(hits) for name, hits in hits_by_seq.items()}
 
     def load_sequences(
         self, path: Path
@@ -306,6 +312,90 @@ class ProfileDB:
             )
             block.append(ts.digitize(self._alphabet))
         return block
+
+
+def _extend_to_junction(
+    domain: "pyhmmer.plan7.Domain",
+    anchor_type: AnchorType,
+    profile_length: int,
+    seq_length: int,
+) -> tuple[int, int]:
+    """Envelope coordinates with the junction end moved to the profile's edge.
+
+    Profiles end on the rRNA/spacer junctions, but an alignment stops short of the
+    junction when the bases next to it do not match, and the envelope often does too.
+    The unaligned profile columns are counted instead, assuming no gaps among them.
+
+    The junction is the last profile column for SSU_END and S58_END, and the first
+    for S58_START and LSU_START. Coordinates follow pyhmmer: 1-based, and from > to
+    on the minus strand.
+    """
+    ali = domain.alignment
+    step = 1 if ali.target_from <= ali.target_to else -1
+    env_from, env_to = domain.env_from, domain.env_to
+    if anchor_type in (AnchorType.SSU_END, AnchorType.S58_END):
+        missing = profile_length - ali.hmm_to
+        env_to = ali.target_to + step * missing
+        env_to = min(max(env_to, 1), seq_length)
+    else:
+        missing = ali.hmm_from - 1
+        env_from = ali.target_from - step * missing
+        env_from = min(max(env_from, 1), seq_length)
+    return env_from, env_to
+
+
+def _trim_overlaps(hits: list[AnchorHit]) -> list[AnchorHit]:
+    """Shorten 5.8S anchors that overlap a neighbour they are otherwise in order with.
+
+    In a sequence with a deletion in 5.8S, anchors that follow each other correctly can
+    still overlap, which would read as anchors out of order. Only the side facing away
+    from the junction is shortened, so junctions never move.
+    """
+    def span(h):
+        # increasing 5'->3' on either strand
+        return (h.env_from, h.env_to) if h.strand == Strand.PLUS else (-h.env_from, -h.env_to)
+
+    # BEST mode can give hundreds of hits per sequence, so look neighbours up in sorted lists.
+    upstream: dict[Strand, set] = defaultdict(set)  # (end, start) of SSU_END and S58_START
+    lsu: dict[Strand, set] = defaultdict(set)  # (start, end) of LSU_START
+    for h in hits:
+        start, end = span(h)
+        if h.anchor_type in (AnchorType.SSU_END, AnchorType.S58_START):
+            upstream[h.strand].add((end, start))
+        elif h.anchor_type == AnchorType.LSU_START:
+            lsu[h.strand].add((start, end))
+    upstream_sorted = {strand: sorted(spans) for strand, spans in upstream.items()}
+    lsu_sorted = {strand: sorted(spans) for strand, spans in lsu.items()}
+
+    out = []
+    for h in hits:
+        start, end = span(h)
+        new_start, new_end = start, end
+        if h.anchor_type == AnchorType.S58_END:
+            # the last neighbour that starts before this anchor and ends inside it
+            others = upstream_sorted.get(h.strand, [])
+            for k in range(bisect_left(others, (end - MIN_TRIMMED_SPAN + 1,)) - 1, -1, -1):
+                o_end, o_start = others[k]
+                if o_end < start:
+                    break
+                if o_start < start:
+                    new_start = o_end + 1
+                    break
+        elif h.anchor_type == AnchorType.S58_START:
+            # the first LSU start that begins inside this anchor and ends after it
+            others = lsu_sorted.get(h.strand, [])
+            for k in range(bisect_left(others, (start + MIN_TRIMMED_SPAN,)), len(others)):
+                o_start, o_end = others[k]
+                if o_start > end:
+                    break
+                if o_end > end:
+                    new_end = o_start - 1
+                    break
+        if (new_start, new_end) != (start, end):
+            sign = 1 if h.strand == Strand.PLUS else -1
+            h = replace(h, env_from=sign * new_start, env_to=sign * new_end)
+        out.append(h)
+    return out
 
 
 def _parse_anchor_type(profile_name: str) -> Optional[AnchorType]:
