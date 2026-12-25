@@ -12,7 +12,6 @@ from s05_build import ANCHORS, build, taxa
 LENGTHS = {"SSU_END": 45, "S58_START": 60, "S58_END": 75, "LSU_START": 45}
 ERRORS, ERE = 0.04, "1.0"
 DIKARYA = ("Basidiomycota", "Ascomycota")
-EXTRA = []      # filled by lineage scripts: paths of additional single-profile HMM files
 
 
 def main():

@@ -11,7 +11,8 @@ import random
 import subprocess
 import sys
 from collections import defaultdict
-from common import ENV_BIN, WORK, eukaryome_taxonomy, read_fasta, read_stockholm, write_fasta
+from common import (ENV_BIN, GROUP, GWORK, WIN, WORK, eukaryome_taxonomy, in_group, read_fasta,
+                    read_stockholm, write_fasta)
 
 FLANK = 12            # spacer bases kept beside each junction; must equal the model's FLANK,
                       # or the surplus is inserted next to the LSU start and shifts it
@@ -23,18 +24,18 @@ def load(model):
     """-> {id: (taxonomy, sequence)} of construct sequences."""
     out = {}
     if model == "SSU":
-        for h, w in read_fasta(WORK / "win/lf.SSU.fasta"):
+        for h, w in read_fasta(WIN + ".SSU.fasta"):
             i, t = eukaryome_taxonomy(h)
-            if len(w) >= 185:                       # 150 inside + 40 outside, untruncated
+            if len(w) >= 185 and in_group(t):                       # 150 inside + 40 outside, untruncated
                 out[i] = (t, w[45:-(40 - FLANK)])   # ~105 inside + FLANK
         return out
     lsu = {}
-    for h, w in read_fasta(WORK / "win/lf.LSU.fasta"):
+    for h, w in read_fasta(WIN + ".LSU.fasta"):
         if len(w) >= 235:
             lsu[eukaryome_taxonomy(h)[0]] = w
-    for h, w in read_fasta(WORK / "win/lf.S58.fasta"):
+    for h, w in read_fasta(WIN + ".S58.fasta"):
         i, t = eukaryome_taxonomy(h)
-        if i in lsu:
+        if i in lsu and in_group(t):
             # Rfam 5.8S covers nt 2-155 and Rfam LSU starts at nt 4 of the yeast genes
             five = w[39 - FLANK:len(w) - 37 + FLANK]
             three = lsu[i][37 - FLANK:37 + 100]
@@ -54,7 +55,8 @@ def pick(cands, n, rng):
         return [i for k in sorted(by) for i in rng.sample(by[k], min(PER_GENUS, len(by[k])))]
     fams = defaultdict(list)
     for k in sorted(by):
-        fams[k[:2] if n <= 200 else k[:4]].append(k)
+        # fungi start from classes; the other groups are single phyla or have few classes
+        fams[k[:2] if n <= 200 and GROUP == "F" else k[:4]].append(k)
     order = sorted(fams)
     rng.shuffle(order)
     return [rng.choice(by[rng.choice(fams[f])]) for f in order[:n]]
@@ -71,7 +73,7 @@ def align(cm, fa, stk, cpus):
 
 def main():
     model, cpus = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 8
-    d = WORK / "align"
+    d = GWORK / "align"
     d.mkdir(exist_ok=True)
     ref = json.loads((WORK / "structure.json").read_text())["ref"]
     rng = random.Random(20261224)

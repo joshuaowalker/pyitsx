@@ -183,17 +183,20 @@ class ProfileDB:
 
     @classmethod
     def bundled(cls, organism: Union[Organism, str] = Organism.F) -> "ProfileDB":
-        """Load the profiles that ship with pyitsx (fungi only; no ITSx needed).
+        """Load the profiles that ship with pyitsx (no ITSx needed).
 
-        They follow the same boundary convention as ITSx's profiles.
+        They cover fungi (F, the default), animals (M), vascular plants (T), alveolates (A),
+        green algae (G), diatoms (C) and oomycetes (O), and follow the same boundary convention
+        as ITSx's profiles. Other groups raise FileNotFoundError.
         """
         if isinstance(organism, str):
             organism = Organism.from_code(organism)
         path = bundled_hmm_path(organism)
         if path is None:
+            have = ", ".join(o.name for o in Organism if bundled_hmm_path(o))
             raise FileNotFoundError(
-                f"pyitsx has no bundled profiles for organism group {organism.name}; "
-                "use ProfileDB(hmm_dir, organism) with ITSx's profiles"
+                f"pyitsx has no bundled profiles for organism group {organism.name} "
+                f"({organism.value}), only for {have}; use ITSx's profiles for the others"
             )
         db = cls.from_hmm_file(path)
         db.organism = organism

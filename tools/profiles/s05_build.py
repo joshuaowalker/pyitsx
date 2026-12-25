@@ -11,7 +11,8 @@ import subprocess
 import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from common import ENV_BIN, WORK, read_stockholm
+import s04_align
+from common import ENV_BIN, GROUP, GWORK, WIN, WORK, read_stockholm, write_fasta
 
 FLANK = 12
 # anchor -> (pyitsx number, alignment, junction, side the gene lies on)
@@ -26,12 +27,12 @@ def held_out(tax):
 
 
 def taxa(model):
-    with open(WORK / f"align/{model}.tax.tsv") as fh:
+    with open(GWORK / f"align/{model}.tax.tsv") as fh:
         return {r[0]: r[1:] for r in csv.reader(fh, delimiter="\t")}
 
 
 def load(model):
-    aln, gc = read_stockholm(WORK / f"align/{model}.r3.stk")
+    aln, gc = read_stockholm(GWORK / f"align/{model}.r3.stk")
     cols = [k for k, c in enumerate(gc["RF"]) if c.isalpha()]
     return aln, cols
 
@@ -39,7 +40,7 @@ def load(model):
 def truth():
     J = json.loads((WORK / "structure.json").read_text())["junction"]
     hits = {}
-    with open(WORK / "win/lf.hits.tsv") as fh:
+    with open(WIN + ".hits.tsv") as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
             hits[r["id"].split(";")[0]] = r
     pos = defaultdict(dict)
@@ -49,6 +50,15 @@ def truth():
         return sum(c.isalpha() for c in s[:col + 1]) if s[col].isalpha() else None
 
     aln, cols = load("SSU")
+    if GROUP != "F":
+        # SSU ends are so conserved that few reads chosen for the S58L alignment are also in
+        # the SSU one, which has distinct sequences only; align the rest here
+        cands = s04_align.load("SSU")
+        fa, stk = GWORK / "align/SSU.truth.fa", GWORK / "align/SSU.truth.stk"
+        write_fasta(fa, [(i, cands[i][1]) for i in taxa("S58L") if i in cands])
+        s04_align.align(GWORK / "align/SSU.final.cm", fa, stk, 8)
+        aln, gc = read_stockholm(stk)
+        cols = [k for k, c in enumerate(gc["RF"]) if c.isalpha()]
     for i, s in aln.items():
         if i in hits:
             k = residue_at(s, cols[J["SSU_end"] - 1])
@@ -70,7 +80,7 @@ def truth():
                 pos[i][j] = int(r["S58_first"]) - 1 - FLANK + k - 1
     tax = {**taxa("SSU"), **taxa("S58L")}
     n = 0
-    with open(WORK / "truth.tsv", "w") as fh:
+    with open(GWORK / "truth.tsv", "w") as fh:
         print("id\tSSU_end\tS58_start\tS58_end\tLSU_start\theld_out\tp\tc\to\tf\tg\ts", file=fh)
         for i, p in pos.items():
             if len(p) == 4:
@@ -125,7 +135,7 @@ def build(anchor, length, keep, out, name=None, extra=(), errors=0.0):
 def main():
     if sys.argv[1] == "truth":
         return truth()
-    out = WORK / "cand"
+    out = GWORK / "cand"
     out.mkdir(exist_ok=True)
     tax = {**taxa("SSU"), **taxa("S58L")}
     keep = lambda i: i in tax and not held_out(tax[i])

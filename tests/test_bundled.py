@@ -1,17 +1,36 @@
 """Tests for the profiles that ship with pyitsx (no ITSx installation needed)."""
 
+import random
+
 import pytest
 
 import pyitsx
 from pyitsx import ProfileDB, SearchMode, Strand
 from pyitsx.cli import main, parse_args
-from pyitsx.constants import AnchorType
+from pyitsx.constants import AnchorType, Organism
 from pyitsx.models import AnchorHit
 from pyitsx.profiles import _join_split_hits, bundled_hmm_path
 
 from .test_boundaries import EDGE_READS, TRUTH, YEAST, bounds, revcomp
 
 S58 = YEAST[421:579]
+
+# Last 60 bases of 18S, whole 5.8S and first 60 bases of 28S/25S as annotated in GenBank, and
+# how far pyitsx's 5.8S and LSU starts lie from them. pyitsx, like ITSx, uses the positions
+# that match the ends of the yeast rRNAs, which differ by a few bases in some species.
+PUBLISHED = {
+    # Homo sapiens, NR_046235
+    "M": ("TCTAGAGGAAGTAAAAGTCGTAACAAGGTTTCCGTAGGTGAACCTGCGGAAGGATCATTA",
+          "CGACTCTTAGCGGTGGATCACTCGGCTCGTGCGTCGATGAAGAACGCAGCTAGCTGCGAGAATTAATGTGAATTGCAGG"
+          "ACACATTGATCATCGACACTTCGAACGCACTTGCGGCCCCGGGTTCCTCCCGGGGCTACGCCTGTCTGAGCGTCGCTT",
+          "CGCGACCTCAGATCAGACGTGGCGACCCGCTGAATTTAAGCATATTAGTCAGCGGAGGAG", (0, -1)),
+    # Arabidopsis thaliana, X52320
+    "T": ("TTTAGAGGAAGGAGAAGTCGTAACAAGGTTTCCGTAGGTGAACCTGCGGAAGGATCATTG",
+          "AAAACGACTCTCGGCAACGGATATCTCGGCTCTCGCATCGATGAAGAACGTAGCGAAATGCGATACTTGGTGTGAATTGC"
+          "AGAATCCCGTGAACCATCGAGTCTTTGAACGCAAGTTGCGCCCCAAGCCTTCTGGCCGAGGGCACGTCTGCCTGGGTGTC"
+          "ACAA",
+          "GCGACCCCAGGTCAGGCGGGATTACCCGCTGAGTTTAAGCATATCAATAAGCGGAGGAAA", (4, -2)),
+}
 
 
 @pytest.fixture(scope="module")
@@ -41,9 +60,9 @@ class TestLoading:
     def test_covers_all_anchors(self, db):
         assert set(db._profiles_by_anchor) == set(AnchorType)
 
-    def test_other_organisms_are_refused(self):
-        with pytest.raises(FileNotFoundError, match="no bundled profiles"):
-            ProfileDB.bundled("T")
+    def test_uncovered_organisms_are_refused(self):
+        with pytest.raises(FileNotFoundError, match="only for A, C, F, G, M, O, T;"):
+            ProfileDB.bundled("H")
 
     def test_itsx_error_mentions_bundled(self, monkeypatch):
         monkeypatch.delenv("PYITSX_HMM_DIR", raising=False)
@@ -113,6 +132,59 @@ class TestInsertionLineage:
         assert bounds(r)["5.8S"] == (422, 421 + 83 + len(tail))
 
 
+def build_read(ssu, s58, lsu, seed=1):
+    """A read with random spacers of 200 bases, and the regions it should give."""
+    rng = random.Random(seed)
+    parts = [ssu, "".join(rng.choices("ACGT", k=200)), s58, "".join(rng.choices("ACGT", k=200)), lsu]
+    truth, at = {}, 0
+    for name, part in zip(("SSU", "ITS1", "5.8S", "ITS2", "LSU"), parts):
+        truth[name] = (at + 1, at + len(part))
+        at += len(part)
+    return "".join(parts), truth
+
+
+class TestOtherGroups:
+    GROUPS = "MTAGCO"
+
+    @pytest.mark.parametrize("mode", list(SearchMode))
+    @pytest.mark.parametrize("group", GROUPS)
+    def test_every_profile_finds_its_own_junction(self, group, mode):
+        db = ProfileDB.bundled(group)
+        assert db.organism == Organism[group]
+        assert set(db._profiles_by_anchor) == set(AnchorType)
+        seqs = {a: {} for a in AnchorType}
+        for h in db._hmms:
+            text = h.consensus.upper().replace("X", "A").replace("N", "A")
+            seqs[AnchorType(int(h.name[0]))][h.name] = text
+        ssu, start = (next(iter(seqs[a].values())) for a in (AnchorType.SSU_END, AnchorType.S58_START))
+        for end in seqs[AnchorType.S58_END].values():
+            for lsu in seqs[AnchorType.LSU_START].values():
+                read, truth = build_read(ssu, start + "ACGT" * 6 + end, lsu)
+                plus, minus = pyitsx.delimit([("p", read), ("m", revcomp(read))], db, mode=mode)
+                assert bounds(plus) == bounds(minus) == truth
+                assert not plus.chimeric and not minus.chimeric
+
+    @pytest.mark.parametrize("mode", list(SearchMode))
+    @pytest.mark.parametrize("group", ["M", "T"])
+    def test_published_ends(self, group, mode):
+        """rRNA ends as annotated in GenBank, with random spacers."""
+        ssu, s58, lsu, (start_shift, lsu_shift) = PUBLISHED[group]
+        read, truth = build_read(ssu, s58, lsu)
+        (r,) = pyitsx.delimit([("r", read)], ProfileDB.bundled(group), mode=mode)
+        got = bounds(r)
+        assert got["SSU"] == truth["SSU"]
+        assert got["5.8S"] == (truth["5.8S"][0] + start_shift, truth["5.8S"][1])
+        assert got["LSU"] == (truth["LSU"][0] + lsu_shift, truth["LSU"][1])
+
+    def test_command_line(self, tmp_path):
+        read, truth = build_read(*PUBLISHED["M"][:3])
+        fasta, out = tmp_path / "in.fasta", tmp_path / "out.fasta"
+        fasta.write_text(f">r\n{read}\n")
+        main(["extract", "-i", str(fasta), "-o", str(out), "--profiles", "bundled",
+              "--organism", "M", "--region", "ITS1"])
+        assert out.read_text().split("\n")[1] == read[truth["ITS1"][0] - 1:truth["ITS1"][1]]
+
+
 class TestInsertionInsideAnchor:
     """An insertion splits one gene end into two hits; the junction is in the outer piece."""
     INSERT = "GTAAGTTAAATAAATTATAATTTTTTATAAATTAG"
@@ -169,7 +241,6 @@ class TestChimeraGeometry:
 
 
 def test_random_sequence_is_not_detected(db):
-    import random
     rng = random.Random(1)
     reads = [(f"r{i}", "".join(rng.sample(YEAST, len(YEAST)))) for i in range(50)]
     assert all(r.chain is None for r in pyitsx.delimit(reads, db))

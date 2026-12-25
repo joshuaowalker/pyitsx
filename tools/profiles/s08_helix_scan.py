@@ -10,7 +10,7 @@ import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from common import WORK, read_fasta, revcomp
+from common import GROUP, GWORK, read_fasta, revcomp
 from s03_structure import HELIX, WC
 
 ROOT = Path(__file__).parents[2]
@@ -31,12 +31,12 @@ def pairs(seq, s58_end, lsu_start):
 def run(args):
     which, recs = args
     if which == "bundled":
-        db, mode = pyitsx.ProfileDB.bundled(), SearchMode.FAST
+        db, mode = pyitsx.ProfileDB.bundled(GROUP), SearchMode.FAST
     elif which.endswith(".hmm"):
         db, mode = pyitsx.ProfileDB.from_hmm_file(Path(which)), SearchMode.FAST
         db._bundled = True
     else:
-        db = pyitsx.ProfileDB(ROOT / "ITSx_1.1.3/ITSx_db/HMMs")
+        db = pyitsx.ProfileDB(ROOT / "ITSx_1.1.3/ITSx_db/HMMs", GROUP)
         mode = SearchMode.BEST if which == "itsx" else SearchMode.FAST
     seqs = dict(recs)
     out = []
@@ -61,7 +61,7 @@ def main():
     if len(sys.argv) > 3 and int(sys.argv[3]) < len(recs):
         recs = random.Random(7).sample(recs, int(sys.argv[3]))
     J = 16
-    with ProcessPoolExecutor(J) as ex, open(WORK / f"helix_{Path(which).stem}.tsv", "w") as fh:
+    with ProcessPoolExecutor(J) as ex, open(GWORK / f"helix_{Path(which).stem}.tsv", "w") as fh:
         print("id strand confidence chimeric length SSU_s SSU_e ITS1_s ITS1_e S58_s S58_e ITS2_s ITS2_e LSU_s LSU_e pairs".replace(" ", "\t"), file=fh)
         hist, conf = Counter(), Counter()
         for part in ex.map(run, [(which, recs[k::J * 4]) for k in range(J * 4)]):

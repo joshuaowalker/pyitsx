@@ -13,6 +13,27 @@ RAW, WORK = DATA / "raw", DATA / "work"
 ENV_BIN = Path(os.environ.get(
     "PYITSX_PROFILE_BIN", "/opt/homebrew/Caskroom/miniforge/base/envs/rrna-models/bin"))
 
+# ITSx organism code -> (rank, name) in EUKARYOME. PYITSX_PROFILE_GROUP selects the group
+# that steps 2 onwards work on; steps 1 and s03 are shared by all groups.
+ORGANISMS = {
+    "F": ("k", "Fungi"), "M": ("k", "Metazoa"), "T": ("p", "Tracheophyta"), "A": ("k", "Alveolata"),
+    "G": ("p", "Chlorophyta"), "C": ("p", "Bacillariophyta"), "O": ("p", "Oomycota"),
+}
+# Taxon groups that get their own profile at each junction: name -> rank and names, where
+# None takes everything the other entries leave.
+SUBSETS = {
+    "F": {"basi": ("p", "Basidiomycota"), "asco": ("p", "Ascomycota"), "early": None},
+    "M": {"arth": ("p", "Arthropoda"), "nema": ("p", "Nematoda"), "chor": ("p", "Chordata"), "other": None},
+    "T": {"angio": ("c", "Angiospermae"), "other": None},
+    "A": {"dino": ("c", "Dinophyceae"), "cili": ("p", "Ciliophora"), "apic": ("p", "Apicomplexa"), "other": None},
+    "G": {"all": None}, "C": {"all": None}, "O": {"all": None},
+}
+GROUP = os.environ.get("PYITSX_PROFILE_GROUP", "F")
+GWORK = WORK if GROUP == "F" else WORK / "groups" / GROUP
+GWORK.mkdir(parents=True, exist_ok=True)
+READS = WORK / ("euk_long_fungi.fasta" if GROUP == "F" else "euk_long_other.fasta")
+WIN = str(WORK / "win" / ("lf" if GROUP == "F" else "lo"))      # output prefix of s02_windows.py
+
 _COMP = str.maketrans("ACGTURYSWKMBDHVN", "TGCAAYRSWMKVHDBN")
 
 
@@ -65,6 +86,22 @@ def read_stockholm(path):
                 name, val = line.split()
                 seqs[name] = seqs.get(name, "") + val
     return seqs, gc
+
+
+def in_group(tax):
+    rank, name = ORGANISMS[GROUP]
+    return tax.get(rank) == name
+
+
+def subset(row, subsets=None):
+    """Name of the subset a taxonomy row (phylum, class, order, family, genus, species) is in."""
+    rest = None
+    for name, rule in (subsets or SUBSETS[GROUP]).items():
+        if rule is None:
+            rest = name
+        elif row["pcofgs".index(rule[0])] == rule[1]:
+            return name
+    return rest
 
 
 def eukaryome_taxonomy(header):

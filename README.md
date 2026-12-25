@@ -2,7 +2,7 @@
 
 Fast ITS region detection and extraction using in-process HMM search.
 
-pyitsx is a Python replacement for [ITSx](https://microbiology.se/software/itsx/) that runs HMMER searches in-process via [pyhmmer](https://pyhmmer.readthedocs.io/), eliminating file I/O overhead and subprocess coordination. By default it uses the HMM profiles from an ITSx installation. For fungi it also ships its own profiles, which need no ITSx (see [Bundled fungal profiles](#bundled-fungal-profiles)).
+pyitsx is a Python replacement for [ITSx](https://microbiology.se/software/itsx/) that runs HMMER searches in-process via [pyhmmer](https://pyhmmer.readthedocs.io/), eliminating file I/O overhead and subprocess coordination. By default it uses the HMM profiles from an ITSx installation. It also ships its own profiles for fungi, animals, vascular plants and four other groups, which need no ITSx (see [Bundled profiles](#bundled-profiles)).
 
 ## Installation
 
@@ -20,21 +20,27 @@ pip install pyitsx[bio]
 
 - Python 3.10+
 - For the default profiles: [ITSx](https://microbiology.se/software/itsx/) installed and on PATH, or `PYITSX_HMM_DIR` set to its `HMMs/` directory
-- For the bundled fungal profiles: nothing else
+- For the bundled profiles: nothing else
 
-## Bundled fungal profiles
+## Bundled profiles
 
 ```bash
-pyitsx extract -i reads.fasta --region ITS2 --profiles bundled
+pyitsx extract -i reads.fasta --region ITS2 --profiles bundled                 # fungi
+pyitsx extract -i reads.fasta --region ITS2 --profiles bundled --organism M    # animals
 ```
 
 ```python
-db = pyitsx.ProfileDB.bundled()
+db = pyitsx.ProfileDB.bundled()       # fungi
+db = pyitsx.ProfileDB.bundled("M")    # animals
 ```
 
-These are 14 profiles built for pyitsx from public data, in place of ITSx's 538. They use the same boundary convention as ITSx (the ends of the mature yeast rRNAs). In a corpus of 296,295 full ITS sequences, 99.3% are the same as with the default. The rest differ at one end or both, so do not mix the two in one dataset.
+These profiles were built for pyitsx from public data. Each group has 4 to 14, where ITSx has up to several hundred. They use the same boundary convention as ITSx (the ends of the mature yeast rRNAs, carried over to other species by alignment). Results are not always the same as with ITSx's profiles, so do not mix the two in one dataset.
 
-The 5.8S 3' end pairs with the LSU 5' end, so a correct pair of boundaries can be checked by counting base pairs. The table gives the share of reads with at least 8 of the 10 pairs nearest the junctions. The reads are amplicon-length pieces of EUKARYOME long reads from 368 fungal families left out of training; the shipped profiles were then built from all families.
+The 5.8S 3' end pairs with the LSU 5' end, so a correct pair of boundaries can be checked by counting base pairs. The tables give the share of reads with at least 8 of the 10 pairs nearest the junctions. The reads are amplicon-length pieces of EUKARYOME long reads from families left out of training; the shipped profiles were then built from all families. Reads without both boundaries count as failures.
+
+### Fungi
+
+In a corpus of 296,295 full ITS sequences, 99.3% are the same as with the default. The test uses 368 held-out families.
 
 | Profiles | Ascomycota and Basidiomycota | Other fungi |
 |---|---|---|
@@ -43,9 +49,27 @@ The 5.8S 3' end pairs with the LSU 5' end, so a correct pair of boundaries can b
 | ITSx's profiles, BEST mode | 99.1% | 88.5% |
 | ITSx 1.1.3 itself | 92.9% | 49.0% |
 
-Reads without both boundaries count as failures.
+### Other groups
 
-Limits: fungi only; Microsporidia are not covered, because they have no separate 5.8S; reads with fewer than about 30 LSU bases may lose the LSU anchor slightly more often than with ITSx's profiles. Sources and licences are listed in [`src/pyitsx/data/README.md`](src/pyitsx/data/README.md).
+| Group | `--organism` | Held-out reads (families) | Bundled design | ITSx's profiles, FAST | ITSx's profiles, BEST | Speed, bundled / ITSx FAST (seq/s) |
+|---|---|---|---|---|---|---|
+| Animals | M | 1,352 (302) | 97.9% | 94.5% | 94.7% | 2,071 / 213 |
+| Vascular plants | T | 198 (34) | 93.9% | 93.9% | 93.9% | 2,594 / 1,502 |
+| Alveolates | A | 544 (73) | 95.2% | 80.1% | 81.8% | 1,803 / 366 |
+| Green algae | G | 319 (25) | 100% | 99.7% | 100% | 2,753 / 1,638 |
+| Diatoms | C | 62 (13) | 98.4% | 79.0% | 88.7% | 1,807 / 957 |
+| Oomycetes | O | 35 (9) | 100% | 97.1% | 100% | 1,895 / 1,451 |
+
+The diatom and oomycete tests are small. Some species pair weakly in nature, so 100% is not always possible: with the boundaries from the structural alignment itself, vascular plants reach 93.4%.
+
+### Limits
+
+- Other organism groups need ITSx's profiles, and so does `score`.
+- Microsporidia are not covered, because they have no separate 5.8S.
+- Very short LSU ends are missed more often than with ITSx's profiles. With 20 LSU bases on the read, the LSU start is found and correct in 81% of animal reads (ITSx's profiles: 88%) and 88% of plant reads (96%). From about 26 bases the two are within 2 points of each other.
+- In many decapod crustaceans the 5.8S end is placed about 6 bases early. Too few were available for training.
+
+Sources and licences are listed in [`src/pyitsx/data/README.md`](src/pyitsx/data/README.md).
 
 ## Python API
 
@@ -119,7 +143,7 @@ FAST mode achieves its speedup by short-circuiting the profile search — once a
 
 In both modes a junction is read from the edge of the profile, even when the bases next to it do not match. ITSx does the same where 5.8S and LSU start, but uses HMMER's envelope where SSU and 5.8S end. On this dataset the LSU starts match ITSx 1.1.3 in at least 99.9% of sequences and the 5.8S ends in 98.4%; in fungi far from ITSx's profiles more 5.8S ends differ.
 
-With the bundled profiles (one core, FAST mode, sequences per second on an Apple M5 Max):
+With the bundled fungal profiles (one core, FAST mode, sequences per second on an Apple M5 Max):
 
 | Dataset | ITSx profiles | Bundled profiles |
 |---|---|---|
@@ -152,7 +176,7 @@ pyitsx uses the same biological model as ITSx — profile-HMM search against con
 
 ## Caveats
 
-- **Tested on fungi only.** pyitsx supports all ITSx organism groups via `--organism`, but development and testing have focused exclusively on fungal ITS (organism group `F`). Other groups should work — the underlying search and chain logic is organism-agnostic — but have not been validated.
+- **Tested mostly on fungi.** pyitsx supports all ITSx organism groups via `--organism`. Groups M, T, A, G, C and O have been tested as described under [Bundled profiles](#bundled-profiles), but not on raw sequencing reads. The remaining groups should work — the underlying search and chain logic is organism-agnostic — but have not been validated.
 - **No Microsporidia profiles.** The profile file for group `N` in ITSx 1.1.3 is empty, so `--organism N` stops with an error and `is_available("N")` returns False.
 - **FAST mode profile ordering is tuned for fungi.** The short-circuit optimization in FAST mode searches the most frequently matched profiles first. The built-in profile ordering is derived from empirical fungal datasets. For other organism groups, the first search run will be slower as profiles are tried in an unoptimized order; subsequent searches within the same process benefit from learned ordering.
 - **ITSx's HMM profiles are not bundled.** To use them, an ITSx installation (or a copy of its `HMMs/` directory) is required. Set `--hmm-dir` or `PYITSX_HMM_DIR` to the profile directory if ITSx is not on PATH.

@@ -35,7 +35,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     shared.add_argument(
         "--profiles", choices=["itsx", "bundled"], default="itsx",
         help="itsx: profiles from an ITSx installation (default). "
-             "bundled: fungal profiles that ship with pyitsx; no ITSx needed",
+             "bundled: profiles that ship with pyitsx, for groups F, M, T, A, G, C and O; "
+             "no ITSx needed",
     )
     shared.add_argument(
         "--organism", default="F",
@@ -71,7 +72,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if args.hmm_dir is not None:
             parser.error("--hmm-dir gives the location of ITSx profiles; it cannot be used with --profiles bundled")
         if args.command == "score":
-            parser.error("score compares organism groups and needs ITSx profiles; the bundled ones cover fungi only")
+            parser.error("score compares organism groups and needs ITSx profiles; the bundled ones cover only some groups")
     return args
 
 
