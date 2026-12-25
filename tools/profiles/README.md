@@ -1,5 +1,7 @@
 # Building the bundled profiles
 
+For the reasoning and results, see [`docs/bundled-profiles.md`](../../docs/bundled-profiles.md).
+
 Not needed to use pyitsx. Needs Infernal, HMMER, MAFFT, vsearch and pyhmmer. Set
 `PYITSX_PROFILE_DATA` (data folder) and `PYITSX_PROFILE_BIN` (tool folder); see `common.py`.
 

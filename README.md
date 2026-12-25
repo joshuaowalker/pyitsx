@@ -69,7 +69,7 @@ The diatom and oomycete tests are small. Some species pair weakly in nature, so 
 - Very short LSU ends are missed more often than with ITSx's profiles. With 20 LSU bases on the read, the LSU start is found and correct in 81% of animal reads (ITSx's profiles: 88%) and 88% of plant reads (96%). From about 26 bases the two are within 2 points of each other.
 - In many decapod crustaceans the 5.8S end is placed about 6 bases early. Too few were available for training.
 
-Sources and licences are listed in [`src/pyitsx/data/README.md`](src/pyitsx/data/README.md).
+[How the bundled profiles were built](https://github.com/joshuaowalker/pyitsx/blob/main/docs/bundled-profiles.md) describes the method, data and tests. Sources and licences are listed in [`src/pyitsx/data/README.md`](https://github.com/joshuaowalker/pyitsx/blob/main/src/pyitsx/data/README.md).
 
 ## Python API
 
@@ -196,6 +196,12 @@ pyitsx builds on the work of several projects:
 **PyHMMER** provides the in-process Cython bindings to HMMER3 that make pyitsx's performance possible — replacing subprocess calls and file I/O with direct C-level HMM search.
 
 > Larralde, M. & Zeller, G. (2023). PyHMMER: a Python library binding to HMMER for efficient sequence analysis. *Bioinformatics*, 39(5), btad214. https://doi.org/10.1093/bioinformatics/btad214
+
+**EUKARYOME** is the source of almost all the training sequences for the bundled profiles (data under CC BY 4.0, https://eukaryome.org).
+
+> Tedersoo, L., Hosseyni Moghaddam, M. S., Mikryukov, V., et al. (2024). EUKARYOME: the rRNA gene reference database for identification of all eukaryotes. *Database*, 2024, baae043. https://doi.org/10.1093/database/baae043
+
+The bundled profiles also draw on MycoMap, Rfam, NCBI RefSeq, Infernal, HMMER, MAFFT, VSEARCH and LSUx. The [profile whitepaper](https://github.com/joshuaowalker/pyitsx/blob/main/docs/bundled-profiles.md#references) gives the full references.
 
 ## License
 
