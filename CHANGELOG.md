@@ -4,6 +4,7 @@
 
 - **Boundaries change in both modes.** A junction is now read from the edge of the matching profile. Previously it was placed where HMMER's envelope ended, which often stopped short of the junction, inside the rRNA, when the bases next to it did not match. In a corpus of fungal ITS, FAST mode (the default) changes 57% of full ITS sequences at one end or both, mostly by one base at the LSU start; BEST mode changes about 10% of LSU starts and 3% of 5.8S ends. Re-extract rather than mixing results with 0.1.1. Detection and speed are unchanged. For animals (`--organism M`) FAST usually placed the SSU end wrongly and now places it correctly.
 - FAST and BEST now nearly always give the same boundaries. The README used to say they always did, which was wrong.
+- pyitsx now ships its own fungal profiles, so fungal ITS can be processed without an ITSx installation: `--profiles bundled` on the command line, `ProfileDB.bundled()` in Python. ITSx's profiles remain the default.
 
 ## 0.1.1 (2026-12-17)
 

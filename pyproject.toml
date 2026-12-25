@@ -59,6 +59,9 @@ Issues = "https://github.com/joshuaowalker/pyitsx/issues"
 where = ["src"]
 include = ["pyitsx*"]
 
+[tool.setuptools.package-data]
+pyitsx = ["data/*.hmm", "data/*.md"]
+
 [tool.ruff]
 line-length = 100
 

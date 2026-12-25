@@ -21,7 +21,11 @@ WINDOW_LENGTH = 200
 DEFAULT_BATCH_SIZE = 1
 SHORTCIRCUIT_SCORE = 20.0
 SHORTCIRCUIT_EVALUE = 1e-4
+BUNDLED_BATCH_SIZE = 256
+ANCHOR_SPAN = 45
 MIN_TRIMMED_SPAN = 15
+# FAST mode with bundled profiles: columns the alignment may stop short of the junction.
+MAX_MISSING_EDGE = 5
 # Fixed database size (Mb) for nhmmer E-value calculation.
 # Normalizes E-values to per-sequence scale (~1 Kb) so detection
 # sensitivity is independent of how many sequences are in the input.
@@ -122,7 +126,16 @@ SequenceInput = Union[
 
 
 class ProfileDB:
-    """Loaded HMM profiles for a single organism group."""
+    """Loaded HMM profiles for a single organism group.
+
+    ProfileDB(...) loads ITSx's profiles from an ITSx installation.
+    ProfileDB.bundled() loads the profiles that ship with pyitsx.
+    """
+
+    # True for the profiles that ship with pyitsx. FAST mode then also requires an
+    # alignment to come close to the junction before it stops trying further profiles
+    # for a sequence. That is cheap with a few profiles but not with ITSx's hundreds.
+    _bundled = False
 
     def __init__(
         self,
@@ -162,6 +175,25 @@ class ProfileDB:
             db.organism = Organism.from_code(hmm_path.stem)
         except ValueError:
             db.organism = hmm_path.stem
+        return db
+
+    @classmethod
+    def bundled(cls, organism: Union[Organism, str] = Organism.F) -> "ProfileDB":
+        """Load the profiles that ship with pyitsx (fungi only; no ITSx needed).
+
+        They follow the same boundary convention as ITSx's profiles.
+        """
+        if isinstance(organism, str):
+            organism = Organism.from_code(organism)
+        path = bundled_hmm_path(organism)
+        if path is None:
+            raise FileNotFoundError(
+                f"pyitsx has no bundled profiles for organism group {organism.name}; "
+                "use ProfileDB(hmm_dir, organism) with ITSx's profiles"
+            )
+        db = cls.from_hmm_file(path)
+        db.organism = organism
+        db._bundled = True
         return db
 
     @property
@@ -225,23 +257,33 @@ class ProfileDB:
         # best-matching profile.  Callers with non-unique IDs should use
         # SearchMode.BEST or deduplicate before searching.
         hits_by_seq: dict[str, list[AnchorHit]] = defaultdict(list)
+        if self._bundled:
+            # Results do not depend on the batch size here, so use an efficient one.
+            batch_size = max(batch_size, BUNDLED_BATCH_SIZE)
         batches = _make_batches(sequences, max(batch_size, 1), self._alphabet)
 
         for anchor_type in AnchorType:
             profiles = self._profiles_by_anchor.get(anchor_type, [])
             if not profiles:
                 continue
-            profiles = sorted(
-                profiles,
-                key=lambda p: self._profile_freq.get(p.name, 0),
-                reverse=True,
-            )
+            if not self._bundled:
+                profiles = sorted(
+                    profiles,
+                    key=lambda p: self._profile_freq.get(p.name, 0),
+                    reverse=True,
+                )
             for block in batches:
                 satisfied: set[str] = set()
                 n_seqs = len(block)
                 for profile in profiles:
                     if mode == SearchMode.FAST and len(satisfied) >= n_seqs:
                         break
+                    if mode == SearchMode.FAST and self._bundled and satisfied:
+                        block = _without(block, satisfied, self._alphabet)
+                        n_seqs = len(block)
+                        satisfied = set()
+                        if n_seqs == 0:
+                            break
                     profile_name = profile.name
                     for top_hits in pyhmmer.hmmer.nhmmer(
                         [profile], block, cpus=cpus, window_length=WINDOW_LENGTH,
@@ -251,7 +293,7 @@ class ProfileDB:
                             if not hit.included:
                                 continue
                             for domain in hit.domains:
-                                env_from, env_to = _extend_to_junction(
+                                env_from, env_to, missing = _extend_to_junction(
                                     domain, anchor_type, profile.M, hit.length
                                 )
                                 ah = AnchorHit(
@@ -265,7 +307,8 @@ class ProfileDB:
                                 )
                                 hits_by_seq[hit.name].append(ah)
                                 if (ah.score >= SHORTCIRCUIT_SCORE
-                                        and ah.evalue <= SHORTCIRCUIT_EVALUE):
+                                        and ah.evalue <= SHORTCIRCUIT_EVALUE
+                                        and (not self._bundled or missing <= MAX_MISSING_EDGE)):
                                     satisfied.add(hit.name)
                                     self._profile_freq[profile_name] += 1
 
@@ -319,12 +362,14 @@ def _extend_to_junction(
     anchor_type: AnchorType,
     profile_length: int,
     seq_length: int,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Envelope coordinates with the junction end moved to the profile's edge.
 
     Profiles end on the rRNA/spacer junctions, but an alignment stops short of the
     junction when the bases next to it do not match, and the envelope often does too.
     The unaligned profile columns are counted instead, assuming no gaps among them.
+
+    Also returns how many profile columns the alignment stopped short of that edge.
 
     The junction is the last profile column for SSU_END and S58_END, and the first
     for S58_START and LSU_START. Coordinates follow pyhmmer: 1-based, and from > to
@@ -341,7 +386,12 @@ def _extend_to_junction(
         missing = ali.hmm_from - 1
         env_from = ali.target_from - step * missing
         env_from = min(max(env_from, 1), seq_length)
-    return env_from, env_to
+        if profile_length > ANCHOR_SPAN:
+            # Report at most ANCHOR_SPAN bases, so that the two 5.8S anchors stay apart
+            # (and in order) in a 5.8S with an internal deletion.
+            limit = env_from + step * (ANCHOR_SPAN - 1)
+            env_to = min(env_to, limit) if step == 1 else max(env_to, limit)
+    return env_from, env_to, missing
 
 
 def _trim_overlaps(hits: list[AnchorHit]) -> list[AnchorHit]:
@@ -398,6 +448,12 @@ def _trim_overlaps(hits: list[AnchorHit]) -> list[AnchorHit]:
     return out
 
 
+def bundled_hmm_path(organism: Organism = Organism.F) -> Optional[Path]:
+    """Path of the profile file that ships with pyitsx, or None if there is none."""
+    path = Path(__file__).parent / "data" / f"{organism.name}.hmm"
+    return path if path.exists() else None
+
+
 def _parse_anchor_type(profile_name: str) -> Optional[AnchorType]:
     prefix = profile_name.split("_")[0]
     try:
@@ -432,6 +488,14 @@ def _make_batches(
     if len(block) > 0:
         batches.append(block)
     return batches
+
+
+def _without(
+    block: pyhmmer.easel.DigitalSequenceBlock,
+    names: set[str],
+    alphabet: pyhmmer.easel.Alphabet,
+) -> pyhmmer.easel.DigitalSequenceBlock:
+    return pyhmmer.easel.DigitalSequenceBlock(alphabet, [s for s in block if s.name not in names])
 
 
 def _seed_profile_freq(
@@ -501,7 +565,9 @@ def find_hmm_dir() -> Path:
 
     raise FileNotFoundError(
         "Cannot find ITSx HMM profiles. Either pass hmm_dir explicitly, "
-        "set PYITSX_HMM_DIR, or install ITSx so it is on PATH."
+        "set PYITSX_HMM_DIR, or install ITSx so it is on PATH. For fungi you can "
+        "use the profiles that ship with pyitsx instead: --profiles bundled on the "
+        "command line, or ProfileDB.bundled() in Python."
     )
 
 

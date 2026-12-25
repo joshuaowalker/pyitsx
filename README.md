@@ -2,7 +2,7 @@
 
 Fast ITS region detection and extraction using in-process HMM search.
 
-pyitsx is a Python replacement for [ITSx](https://microbiology.se/software/itsx/) that runs HMMER searches in-process via [pyhmmer](https://pyhmmer.readthedocs.io/), eliminating file I/O overhead and subprocess coordination. It uses the same HMM profiles as ITSx but does not bundle them — an ITSx installation is required.
+pyitsx is a Python replacement for [ITSx](https://microbiology.se/software/itsx/) that runs HMMER searches in-process via [pyhmmer](https://pyhmmer.readthedocs.io/), eliminating file I/O overhead and subprocess coordination. By default it uses the HMM profiles from an ITSx installation. For fungi it also ships its own profiles, which need no ITSx (see [Bundled fungal profiles](#bundled-fungal-profiles)).
 
 ## Installation
 
@@ -19,7 +19,33 @@ pip install pyitsx[bio]
 ### Requirements
 
 - Python 3.10+
-- [ITSx](https://microbiology.se/software/itsx/) installed and on PATH (for HMM profiles), or set `PYITSX_HMM_DIR` to the `HMMs/` directory
+- For the default profiles: [ITSx](https://microbiology.se/software/itsx/) installed and on PATH, or `PYITSX_HMM_DIR` set to its `HMMs/` directory
+- For the bundled fungal profiles: nothing else
+
+## Bundled fungal profiles
+
+```bash
+pyitsx extract -i reads.fasta --region ITS2 --profiles bundled
+```
+
+```python
+db = pyitsx.ProfileDB.bundled()
+```
+
+These are 14 profiles built for pyitsx from public data, in place of ITSx's 538. They use the same boundary convention as ITSx (the ends of the mature yeast rRNAs). In a corpus of 296,295 full ITS sequences, 99.3% are the same as with the default. The rest differ at one end or both, so do not mix the two in one dataset.
+
+The 5.8S 3' end pairs with the LSU 5' end, so a correct pair of boundaries can be checked by counting base pairs. The table gives the share of reads with at least 8 of the 10 pairs nearest the junctions. The reads are amplicon-length pieces of EUKARYOME long reads from 368 fungal families left out of training; the shipped profiles were then built from all families.
+
+| Profiles | Ascomycota and Basidiomycota | Other fungi |
+|---|---|---|
+| Bundled design | 99.3% | 92.6% |
+| ITSx's profiles, FAST mode (default) | 99.2% | 89.4% |
+| ITSx's profiles, BEST mode | 99.1% | 88.5% |
+| ITSx 1.1.3 itself | 92.9% | 49.0% |
+
+Reads without both boundaries count as failures.
+
+Limits: fungi only; Microsporidia are not covered, because they have no separate 5.8S; reads with fewer than about 30 LSU bases may lose the LSU anchor slightly more often than with ITSx's profiles. Sources and licences are listed in [`src/pyitsx/data/README.md`](src/pyitsx/data/README.md).
 
 ## Python API
 
@@ -93,6 +119,15 @@ FAST mode achieves its speedup by short-circuiting the profile search — once a
 
 In both modes a junction is read from the edge of the profile, even when the bases next to it do not match. ITSx does the same where 5.8S and LSU start, but uses HMMER's envelope where SSU and 5.8S end. On this dataset the LSU starts match ITSx 1.1.3 in at least 99.9% of sequences and the 5.8S ends in 98.4%; in fungi far from ITSx's profiles more 5.8S ends differ.
 
+With the bundled profiles (one core, FAST mode, sequences per second on an Apple M5 Max):
+
+| Dataset | ITSx profiles | Bundled profiles |
+|---|---|---|
+| 803 fungal ITS sequences, as above | 3,117 | 3,915 |
+| Raw nanopore ITS reads | 1,774 | 3,241 |
+| Mixed fungal ITS corpus | 821 | 4,036 |
+| EUKARYOME ITS, all fungal phyla | 203 | 4,469 |
+
 ### Batch size
 
 The `--batch-size` flag controls how many sequences are searched per pyhmmer call. FAST mode defaults to 1 (required for per-sequence short-circuiting). BEST mode defaults to 64, which amortizes pyhmmer's per-call overhead since all profiles are searched regardless. Larger values (up to 256) give marginal further improvement in BEST mode.
@@ -120,7 +155,7 @@ pyitsx uses the same biological model as ITSx — profile-HMM search against con
 - **Tested on fungi only.** pyitsx supports all ITSx organism groups via `--organism`, but development and testing have focused exclusively on fungal ITS (organism group `F`). Other groups should work — the underlying search and chain logic is organism-agnostic — but have not been validated.
 - **No Microsporidia profiles.** The profile file for group `N` in ITSx 1.1.3 is empty, so `--organism N` stops with an error and `is_available("N")` returns False.
 - **FAST mode profile ordering is tuned for fungi.** The short-circuit optimization in FAST mode searches the most frequently matched profiles first. The built-in profile ordering is derived from empirical fungal datasets. For other organism groups, the first search run will be slower as profiles are tried in an unoptimized order; subsequent searches within the same process benefit from learned ordering.
-- **HMM profiles are not bundled.** An ITSx installation (or a copy of its `HMMs/` directory) is required. Set `--hmm-dir` or `PYITSX_HMM_DIR` to the profile directory if ITSx is not on PATH.
+- **ITSx's HMM profiles are not bundled.** To use them, an ITSx installation (or a copy of its `HMMs/` directory) is required. Set `--hmm-dir` or `PYITSX_HMM_DIR` to the profile directory if ITSx is not on PATH.
 
 ## Acknowledgments
 

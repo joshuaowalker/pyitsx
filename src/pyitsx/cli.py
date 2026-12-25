@@ -33,6 +33,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     shared.add_argument("-o", "--output", type=Path, help="Output file (default: stdout)")
     shared.add_argument("--hmm-dir", type=Path, default=None, help="Path to ITSx HMM profile directory (auto-detected if omitted)")
     shared.add_argument(
+        "--profiles", choices=["itsx", "bundled"], default="itsx",
+        help="itsx: profiles from an ITSx installation (default). "
+             "bundled: fungal profiles that ship with pyitsx; no ITSx needed",
+    )
+    shared.add_argument(
         "--organism", default="F",
         choices=[o.name for o in Organism],
         help="Organism group code (default: F for fungi)",
@@ -61,7 +66,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Organism group codes to score against (default: all)",
     )
 
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.profiles == "bundled":
+        if args.hmm_dir is not None:
+            parser.error("--hmm-dir gives the location of ITSx profiles; it cannot be used with --profiles bundled")
+        if args.command == "score":
+            parser.error("score compares organism groups and needs ITSx profiles; the bundled ones cover fungi only")
+    return args
 
 
 def setup_logging(debug: bool = False) -> None:
@@ -80,10 +91,16 @@ def _resolve_cpus(cpus: int) -> int:
     return cpus
 
 
-def _split_fasta(input_path: Path, n_chunks: int, tmpdir: Path,
-                  hmm_dir: Path | None = None, organism: str = "F") -> tuple[list[Path], int]:
+def _load_db(profiles: str, hmm_dir: Path | None, organism: str) -> ProfileDB:
+    if profiles == "bundled":
+        return ProfileDB.bundled(organism)
+    return ProfileDB(hmm_dir, organism=organism)
+
+
+def _split_fasta(input_path: Path, n_chunks: int, tmpdir: Path, hmm_dir: Path | None = None,
+                 organism: str = "F", profiles: str = "itsx") -> tuple[list[Path], int]:
     """Split a sequence file into n_chunks FASTA files for multiprocessing."""
-    db = ProfileDB(hmm_dir, organism=organism)
+    db = _load_db(profiles, hmm_dir, organism)
     seqs = db.load_sequences(input_path)
     n = len(seqs)
     chunk_size = max(1, n // n_chunks)
@@ -105,8 +122,9 @@ def _split_fasta(input_path: Path, n_chunks: int, tmpdir: Path,
 
 def _worker_run(worker_args):
     """Multiprocessing worker: run a command on a chunk, write results to a file."""
-    chunk_path, out_path, command, hmm_dir, organism, batch_size, mode_str, fmt, regions = worker_args
-    db = ProfileDB(Path(hmm_dir) if hmm_dir else None, organism=organism)
+    (chunk_path, out_path, command, profiles, hmm_dir, organism,
+     batch_size, mode_str, fmt, regions) = worker_args
+    db = _load_db(profiles, Path(hmm_dir) if hmm_dir else None, organism)
     seqs = db.load_sequences(Path(chunk_path))
     mode = SearchMode(mode_str)
     n = len(seqs)
@@ -159,7 +177,7 @@ def main(argv: list[str] | None = None) -> None:
         elif cpus > 1 and args.command in ("orient", "classify", "delimit", "extract"):
             n_seqs, n_results = _run_parallel(args, cpus, mode, out)
         else:
-            db = ProfileDB(args.hmm_dir, organism=args.organism)
+            db = _load_db(args.profiles, args.hmm_dir, args.organism)
             seqs = db.load_sequences(args.input)
             n_seqs = len(seqs)
             logger.info("Loaded %d sequences", n_seqs)
@@ -204,13 +222,14 @@ def _run_parallel(args, cpus, mode, out):
         tmpdir = Path(tmpdir)
         chunk_paths, n_seqs_total = _split_fasta(
             args.input, cpus, tmpdir, hmm_dir=args.hmm_dir, organism=args.organism,
+            profiles=args.profiles,
         )
         n_workers = len(chunk_paths)
         logger.info("Loaded %d sequences, splitting into %d chunks", n_seqs_total, n_workers)
 
         out_paths = [tmpdir / f"out_{i}" for i in range(n_workers)]
         worker_args = [
-            (str(cp), str(op), args.command,
+            (str(cp), str(op), args.command, args.profiles,
              str(args.hmm_dir) if args.hmm_dir else None,
              args.organism, args.batch_size, args.mode, args.format, regions)
             for cp, op in zip(chunk_paths, out_paths)
