@@ -1,6 +1,6 @@
 """pyitsx - Fast ITS region detection and extraction using in-process HMM search."""
 
-__version__ = "0.1.2.dev0"
+__version__ = "0.2.0"
 
 from pyitsx.constants import Confidence, Organism, Region, SearchMode, Strand
 from pyitsx.models import (

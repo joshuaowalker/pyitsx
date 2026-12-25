@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyitsx"
-version = "0.1.2.dev0"
+version = "0.2.0"
 description = "Fast ITS region detection and extraction using in-process HMM search"
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -26,7 +26,7 @@ classifiers = [
 keywords = ["bioinformatics", "ITS", "fungi", "HMM", "nanopore", "amplicon"]
 
 dependencies = [
-    "pyhmmer>=0.10.0",
+    "pyhmmer>=0.12.0",
 ]
 
 [project.optional-dependencies]

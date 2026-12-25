@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-24)
 
 - **Boundaries change in both modes.** A junction is now read from the edge of the matching profile. Previously it was placed where HMMER's envelope ended, which often stopped short of the junction, inside the rRNA, when the bases next to it did not match. In a corpus of fungal ITS, FAST mode (the default) changes 57% of full ITS sequences at one end or both, mostly by one base at the LSU start; BEST mode changes about 10% of LSU starts and 3% of 5.8S ends. Re-extract rather than mixing results with 0.1.1. Detection and speed are unchanged. For animals (`--organism M`) FAST usually placed the SSU end wrongly and now places it correctly.
 - FAST and BEST now nearly always give the same boundaries. The README used to say they always did, which was wrong.
-- pyitsx now ships its own profiles for fungi (`F`), animals (`M`), vascular plants (`T`), alveolates (`A`), green algae (`G`), diatoms (`C`) and oomycetes (`O`), so these can be processed without an ITSx installation: `--profiles bundled` on the command line, `ProfileDB.bundled("M")` in Python. ITSx's profiles remain the default. See the README for test results and limits.
+- pyitsx now ships its own profiles for fungi (`F`), animals (`M`), vascular plants (`T`), alveolates (`A`), green algae (`G`), diatoms (`C`) and oomycetes (`O`), so these can be processed without an ITSx installation: `--profiles bundled` on the command line, `ProfileDB.bundled("M")` in Python. ITSx's profiles remain the default. See the README for test results and limits, and `docs/bundled-profiles.md` for how they were built.
+- pyhmmer 0.12.0 or later is now required. The stated minimum was 0.10.0, but pyitsx fails with a `TypeError` on versions before 0.12.0.
+- The package licence is now given as an SPDX expression (`BSD-3-Clause`).
 
 ## 0.1.1 (2026-12-17)
 
